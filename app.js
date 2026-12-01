@@ -21,11 +21,8 @@ document.addEventListener("DOMContentLoaded", () => {
   let user = storage.get("jewelnest-user", null);
   let wishlist = [];
   let cart = [];
-  // Action the visitor tried before logging in (add to cart, add to wishlist, open cart...).
-  // It runs automatically as soon as the login is completed.
   let pendingAction = null;
 
-  // Cart and wishlist belong to the logged-in account
   const userKey = (name) => `jewelnest-${name}:${user ? user.email.toLowerCase() : "guest"}`;
 
   function loadUserData() {
@@ -45,6 +42,7 @@ document.addEventListener("DOMContentLoaded", () => {
     return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[char]));
   }
 
+  // Inject all modals and UI elements
   document.body.insertAdjacentHTML("beforeend", `
     <div class="modal-backdrop" id="login-backdrop" hidden>
       <div class="login-modal" role="dialog" aria-modal="true" aria-labelledby="login-title">
@@ -83,6 +81,17 @@ document.addEventListener("DOMContentLoaded", () => {
         </div>
       </div>
     </div>
+
+    <!-- New Checkout Success Modal -->
+    <div class="modal-backdrop" id="success-backdrop" hidden>
+      <div class="login-modal success-modal" role="dialog" aria-modal="true" aria-labelledby="success-title">
+        <div class="success-icon"><i class="fa fa-check"></i></div>
+        <h2 id="success-title">Order Successful!</h2>
+        <p class="login-subtitle">Thank you for shopping with JewelNest. Your pieces are being prepared with care.</p>
+        <button class="login-submit" type="button" data-close-success>Continue Shopping</button>
+      </div>
+    </div>
+
     <div class="shop-drawer-backdrop" data-drawer-backdrop hidden></div>
     <aside class="shop-drawer" id="shop-drawer" aria-hidden="true" aria-label="Shopping panel">
       <div class="shop-drawer-header">
@@ -95,6 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
   `);
 
   const loginBackdrop = document.getElementById("login-backdrop");
+  const successBackdrop = document.getElementById("success-backdrop");
   const loginForm = document.getElementById("login-form");
   const drawer = document.getElementById("shop-drawer");
   const drawerBackdrop = document.querySelector("[data-drawer-backdrop]");
@@ -139,6 +149,16 @@ document.addEventListener("DOMContentLoaded", () => {
     pendingAction = null;
     loginBackdrop.classList.remove("show");
     setTimeout(() => { loginBackdrop.hidden = true; }, 180);
+  }
+
+  function openSuccess() {
+    successBackdrop.hidden = false;
+    requestAnimationFrame(() => successBackdrop.classList.add("show"));
+  }
+
+  function closeSuccess() {
+    successBackdrop.classList.remove("show");
+    setTimeout(() => { successBackdrop.hidden = true; }, 180);
   }
 
   function setFieldError(field, message) {
@@ -192,19 +212,20 @@ document.addEventListener("DOMContentLoaded", () => {
     user = { name: document.getElementById("login-name").value.trim(), email: document.getElementById("login-email").value.trim() };
     storage.set("jewelnest-user", user);
     loadUserData();
-    const waitingAction = pendingAction; // closeLogin() clears it, so keep a copy
+    const waitingAction = pendingAction;
     updateUserName();
     loginForm.reset();
     fields.forEach((field) => setFieldError(field, ""));
     closeLogin();
     updateCounts();
     refreshAllCards();
-    // Finish what the visitor tried to do before logging in
     const result = waitingAction ? waitingAction() : "";
     showToast(result ? `Login successful. ${result}` : `Login successful. Welcome, ${user.name}!`);
   });
 
   document.querySelectorAll("[data-close-modal]").forEach((button) => button.addEventListener("click", closeLogin));
+  document.querySelectorAll("[data-close-success]").forEach((button) => button.addEventListener("click", closeSuccess));
+
   document.getElementById("logout-button").addEventListener("click", () => {
     user = null;
     storage.set("jewelnest-user", null);
@@ -220,12 +241,19 @@ document.addEventListener("DOMContentLoaded", () => {
     closeLogin();
     showToast("You have been logged out.");
   });
+
   loginBackdrop.addEventListener("click", (event) => {
     if (event.target === loginBackdrop) closeLogin();
   });
+  
+  successBackdrop.addEventListener("click", (event) => {
+    if (event.target === successBackdrop) closeSuccess();
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") {
       closeLogin();
+      closeSuccess();
       closeDrawer();
     }
   });
@@ -274,11 +302,15 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function renderDrawer(type) {
     const items = type === "wishlist" ? wishlist : cart;
+    
     if (!items.length) {
       drawerContent.innerHTML = `<div class="drawer-empty"><i class="fa ${type === "wishlist" ? "fa-heart-o" : "fa-shopping-bag"}"></i><h3>${type === "wishlist" ? "Your wishlist is empty" : "Your cart is empty"}</h3><p>Add a piece you love and find it here.</p></div>`;
       return;
     }
-    drawerContent.innerHTML = items.map((item) => `
+    
+    let html = `<div class="drawer-actions-top"><button type="button" class="clear-all-btn" data-clear-all="${type}">Clear All</button></div>`;
+
+    html += items.map((item) => `
       <div class="drawer-item">
         ${item.image ? `<img src="${escapeHtml(item.image)}" alt="${escapeHtml(item.title)}">` : `<span class="drawer-item-icon"><i class="fa fa-diamond"></i></span>`}
         <div class="drawer-item-info">
@@ -288,6 +320,12 @@ document.addEventListener("DOMContentLoaded", () => {
         <button type="button" class="drawer-remove" data-remove-item="${escapeHtml(item.id)}" data-remove-type="${type}" aria-label="Remove ${escapeHtml(item.title)}">&times;</button>
       </div>
     `).join("");
+
+    if (type === "cart") {
+      html += `<div class="drawer-buy-action"><button type="button" class="checkout-btn" data-checkout>Buy Now</button></div>`;
+    }
+    
+    drawerContent.innerHTML = html;
   }
 
   drawerBackdrop.addEventListener("click", closeDrawer);
@@ -297,19 +335,42 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll("[data-open-cart]").forEach((button) => button.addEventListener("click", () => requireLogin(() => { openDrawer("cart"); return ""; })));
 
   drawerContent.addEventListener("click", (event) => {
-    const button = event.target.closest("[data-remove-item]");
-    if (!button) return;
-    const type = button.dataset.removeType;
-    if (type === "wishlist") wishlist = wishlist.filter((item) => item.id !== button.dataset.removeItem);
-    else cart = cart.filter((item) => item.id !== button.dataset.removeItem);
+    const clearBtn = event.target.closest("[data-clear-all]");
+    if (clearBtn) {
+      const type = clearBtn.dataset.clearAll;
+      if (type === "wishlist") wishlist = [];
+      else cart = [];
+      saveUserData();
+      updateCounts();
+      refreshAllCards();
+      renderDrawer(type);
+      showToast(`${type === "wishlist" ? "Wishlist" : "Cart"} cleared.`);
+      return;
+    }
+
+    // Handle Checkout (Buy Now)
+    const checkoutBtn = event.target.closest("[data-checkout]");
+    if (checkoutBtn) {
+      closeDrawer();
+      cart = []; // Clear the cart
+      saveUserData();
+      updateCounts();
+      refreshAllCards();
+      openSuccess(); // Show the custom success modal
+      return;
+    }
+
+    const removeBtn = event.target.closest("[data-remove-item]");
+    if (!removeBtn) return;
+    const type = removeBtn.dataset.removeType;
+    if (type === "wishlist") wishlist = wishlist.filter((item) => item.id !== removeBtn.dataset.removeItem);
+    else cart = cart.filter((item) => item.id !== removeBtn.dataset.removeItem);
     saveUserData();
     updateCounts();
     refreshAllCards();
     renderDrawer(type);
   });
 
-  // Run an action only for logged-in visitors. Otherwise show the login form and
-  // run the action automatically once the login is completed.
   function requireLogin(action) {
     if (user) {
       const message = action();
@@ -331,8 +392,10 @@ document.addEventListener("DOMContentLoaded", () => {
     const image = imageElement?.getAttribute("src") || "";
     const price = priceElement?.textContent.trim().replace(/\s+/g, " ") || "";
     const product = { id: getProductId(title), title, image, price };
+    
     const actions = document.createElement("div");
     actions.className = "card-actions";
+    
     actions.innerHTML = `
       <button type="button" class="card-action wishlist-action" aria-label="Add ${escapeHtml(title)} to wishlist"><i class="fa fa-heart-o"></i><span>Wishlist</span></button>
       <button type="button" class="card-action cart-action" aria-label="Add ${escapeHtml(title)} to cart"><i class="fa fa-shopping-bag"></i><span>Add to Cart</span></button>
@@ -364,7 +427,6 @@ document.addEventListener("DOMContentLoaded", () => {
       return "Added to cart.";
     }
 
-    // Both buttons only work after login
     wishlistButton.addEventListener("click", () => requireLogin(toggleWishlist));
     cartButton.addEventListener("click", () => requireLogin(addToCart));
 
@@ -378,7 +440,6 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".arrival-card").forEach((card) => {
     addCardActions(card, card.querySelector("h3"), card.querySelector("img"), card.querySelector(".arrival-price strong"));
   });
-  // Collection pages: only product cards are marked shoppable (information pages are not)
   document.querySelectorAll(".collection-card[data-shoppable]").forEach((card) => {
     addCardActions(card.querySelector(".collection-card-body"), card.querySelector("h3"), card.querySelector("img"), card.querySelector(".collection-card-price"));
   });
