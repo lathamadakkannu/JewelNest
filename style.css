@@ -1768,8 +1768,14 @@ a {
 .login-modal h2 {
   margin-bottom: 5px;
   font-family: Georgia, "Times New Roman", serif;
+  text-align: center;
   font-size: 28px;
   font-weight: 500;
+}
+
+.login-modal p {
+ text-align: center;
+
 }
 
 .login-subtitle {
